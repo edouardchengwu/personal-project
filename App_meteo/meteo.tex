@@ -1,0 +1,579 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{setspace}
+
+\geometry{margin=2.5cm}
+\onehalfspacing
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  urlcolor=blue,
+  citecolor=blue
+}
+
+\lstdefinestyle{code}{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  rulecolor=\color{black!30},
+  keywordstyle=\color{blue!60!black},
+  commentstyle=\color{green!50!black},
+  stringstyle=\color{red!60!black}
+}
+
+\title{Rapport : Conception et fonctionnement d'une application météo Web}
+\author{(CHENG WU Meddy Edouard Alexio)}
+\date{(23/02/2026)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Ce rapport présente, étape par étape, la réalisation d'une application météo Web (HTML/CSS/JavaScript) utilisant la géolocalisation du navigateur et l'API OpenWeatherMap. L'objectif est d'expliquer précisément le rôle de chaque extrait de code (référencé par capture) ainsi que le fonctionnement global de l'application : affichage d'un écran de chargement, récupération de la position GPS, appel aux endpoints météo, mise à jour de l'interface (météo actuelle, prévisions horaires et journalières) et gestion des erreurs (refus de géolocalisation, échec réseau, limites de l'API).
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Résultats finaux}
+Cette section présente les trois états finaux observables par l'utilisateur, dans l'ordre chronologique d'apparition :
+
+\subsection{État 1 : écran de chargement (avant affichage des données)}
+Au lancement, une superposition (\textit{overlay}) masque l'interface et affiche une animation de chargement. Cela évite de montrer des champs vides pendant que la géolocalisation et les requêtes API sont en cours.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{capture3.png}
+  \caption{Chargement avant l'apparition des données météo (overlay actif).}
+\end{figure}
+
+\subsection{État 2 : géolocalisation refusée}
+Si l'utilisateur refuse la permission de localisation, l'application ne peut pas déterminer la latitude/longitude. Elle affiche alors un message d'erreur et retire le chargement (overlay masqué). Dans cette situation, aucune météo ne peut être affichée car l'entrée principale (coordonnées) est manquante.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{capture2.png}
+  \caption{Cas où la géolocalisation est refusée (données indisponibles).}
+\end{figure}
+
+\subsection{État 3 : affichage complet (météo disponible)}
+Quand la géolocalisation est acceptée et que l'API répond correctement, l'interface se remplit : description (ex. ``couvert''), température actuelle, ville, logo météo, prévisions par heure et par jour.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{capture1.png}
+  \caption{Affichage complet de l'application météo (état nominal).}
+\end{figure}
+
+\subsection{Remarque importante : pourquoi une température journalière reste vide ?}
+Cela est dû à la limitation de l'API qu'on a utilisé par exemple comme on le voit sur la capture, le jour "Jeudi affiche - -" puis un autre jour peut afficher la même chose et le jour qui affichait précédemment ``- -'' affiche à nouveau une température (ou un champ non vide ) ce qui veut dire en d'autre terme que le jour vide change de temps en temps et non reste le même.
+
+La cause principale est \textbf{la limite des prévisions fournies par l'API utilisée}. L'endpoint de prévision standard d'OpenWeatherMap (``forecast'') renvoie typiquement \textbf{des prévisions sur 5 jours avec un pas de 3 heures} (environ 40 points), et non une prévision complète sur 7 jours. 
+Ainsi :
+\begin{itemize}
+  \item l'interface prépare \textbf{7 colonnes} (7 jours),
+  \item mais les données disponibles ne couvrent parfois que \textbf{6 jours distincts} selon l'heure courante et le découpage des timestamps,
+  \item le ``jour manquant'' se \textbf{déplace} (par exemple : un jour au milieu peut manquer si la fenêtre de 5 jours commence tard dans la journée).
+\end{itemize}
+
+C'est exactement pourquoi l'emplacement du jour vide n'est pas fixe : il dépend du moment où l'on lance l'application (matin/soir) et de la manière dont les points de prévision tombent dans les jours calendaires.
+
+\newpage
+
+\section{Démarche de réalisation de l'application}
+La construction de l'application peut être décrite selon les étapes suivantes :
+
+\begin{enumerate}
+  \item \textbf{Créer la structure HTML} : un conteneur principal, un overlay de chargement, une zone d'information principale (logo + texte), puis deux grilles pour les prévisions (horaires et journalières).
+  \item \textbf{Créer la mise en forme CSS} : centrage de la page, mise en page en grille, style typographique, séparation par bordures, et overlay animé.
+  \item \textbf{Écrire le JavaScript} :
+    \begin{itemize}
+      \item sélectionner les éléments HTML qui seront mis à jour dynamiquement (DOM),
+      \item demander la géolocalisation au navigateur,
+      \item appeler l'API OpenWeatherMap avec la latitude/longitude,
+      \item mettre à jour l'interface avec les réponses (météo actuelle, icône, prévisions),
+      \item gérer les erreurs et retirer l'overlay.
+    \end{itemize}
+  \item \textbf{Tester les scénarios} : chargement, acceptation/refus de géolocalisation, réseau indisponible, et comportement dû aux limites de la prévision (jours manquants).
+\end{enumerate}
+
+\newpage
+
+\section{Analyse et explication}
+Dans cette section nous allons faire en sorte que chaque bloc de code est expliqué et référencé par sa capture correspondante
+
+\subsection{Structure HTML (document et interface)}
+
+\subsubsection{Début du document et métadonnées}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture4.png}
+\end{figure}
+Ce bloc initialise un document HTML5 :
+\begin{itemize}
+  \item \texttt{<!DOCTYPE html>} indique au navigateur d'utiliser le standard HTML5.
+  \item \texttt{<html lang="en">} définit la langue principale (ici ``en'', même si le contenu est en français ; idéalement on mettrait \texttt{lang="fr"}).
+  \item \texttt{<meta charset="UTF-8">} assure la compatibilité d'encodage (accents, caractères spéciaux).
+  \item \texttt{<meta name="viewport"...>} rend la page responsive sur mobile.
+  \item \texttt{<link rel="stylesheet" href="style.css">} relie la feuille de style CSS externe.
+\end{itemize}
+
+\subsubsection{Conteneur, overlay et titre}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture5.png}
+\end{figure}
+Ce bloc commence le \texttt{<body>} et pose les bases visuelles :
+\begin{itemize}
+  \item \texttt{<div class="container">} est le cadre principal de l'application.
+  \item \texttt{<div class="overplay">} (overlay) masque l'application pendant le chargement.
+  \item \texttt{<img class="char"...>} affiche un SVG de chargement (``circles.svg'').
+  \item \texttt{<h1>} affiche le titre ``Application Meteo''.
+\end{itemize}
+
+\paragraph{Pourquoi un overlay ?}
+Sans overlay, l'utilisateur verrait brièvement les champs vides (température, description, etc.) avant l'arrivée des données. L'overlay améliore la qualité perçue et la lisibilité.
+
+\subsubsection{Bloc logo + informations principales}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture6.png}
+\end{figure}
+Cette section définit la zone principale d'affichage de la météo :
+\begin{itemize}
+  \item \texttt{.bloc-logo} contient l'icône météo (SVG).
+  \item \texttt{.bloc-info} contient trois paragraphes destinés à être remplis en JavaScript :
+    \begin{itemize}
+      \item \texttt{.temps} : description (ex. ``couvert''),
+      \item \texttt{.temperature} : température courante (ex. ``23°''),
+      \item \texttt{.localisation} : nom de la ville (ex. ``Antananarivo'').
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Pourquoi \texttt{temperature} est vide dans le HTML ?}
+Parce que la température ne peut pas être connue avant l'appel API. Le JavaScript remplit donc ce champ dynamiquement après réception des données.
+
+\subsubsection{Prévisions horaires (7 blocs)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture7.png}
+\end{figure}
+Cette partie prépare une grille de 7 colonnes :
+\begin{itemize}
+  \item Chaque \texttt{.bloc-h} contient :
+    \begin{itemize}
+      \item \texttt{.heure-nom-prevision} : l'heure (ex. ``15 h''),
+      \item \texttt{.heure-prevision-valeur} : la température prévue à cette heure.
+    \end{itemize}
+  \item Ces champs sont remplis par JavaScript en lisant des points de prévision (toutes les 3 heures).
+\end{itemize}
+
+\subsubsection{Prévisions journalières (7 blocs)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture8.png}
+\end{figure}
+Même logique que les prévisions horaires, mais pour les jours :
+\begin{itemize}
+  \item Chaque \texttt{.bloc-j} contient :
+    \begin{itemize}
+      \item \texttt{.jour-prevision-nom} : le nom du jour (souvent abrégé),
+      \item \texttt{.jour-prevision-temp} : température moyenne calculée pour ce jour.
+    \end{itemize}
+  \item Il y a 7 emplacements, mais les données API peuvent ne pas couvrir 7 jours complets (voir section précédente).
+\end{itemize}
+
+\subsubsection{Fin du HTML et import du script}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture9.png}
+\end{figure}
+Ce bloc ferme le conteneur et inclut un script :
+\begin{itemize}
+  \item \texttt{</div>} termine \texttt{.container}.
+  \item \texttt{<script src="Node.js"...>} inclut le fichier JavaScript.
+\end{itemize}
+
+\newpage
+
+\section{Analyse CSS (mise en forme)}
+
+\subsection{Reset CSS (box-sizing, marges, padding)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture10.png}
+\end{figure}
+Ce bloc standardise le comportement des éléments :
+\begin{itemize}
+  \item \texttt{box-sizing: border-box;} inclut bordures et padding dans les dimensions.
+  \item \texttt{margin:0; padding:0;} supprime les marges par défaut.
+\end{itemize}
+Résultat : mise en page plus prévisible sur tous les navigateurs.
+
+\subsection{Style global du \texttt{body}}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture11.png}
+\end{figure}
+\begin{itemize}
+  \item Police : Arial/Helvetica.
+  \item Couleur texte : \texttt{\#f1f1ff}.
+  \item Fond en dégradé.
+  \item Centrage horizontal/vertical avec \texttt{display:flex}.
+  \item \texttt{min-height:100vh} garantit que l'app occupe la hauteur de l'écran.
+\end{itemize}
+
+\subsection{Conteneur principal en grille}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture12.png}
+\end{figure}
+Le conteneur est une \textit{grid} :
+\begin{itemize}
+  \item Largeur fixe 800px (adapté desktop ; potentiellement à rendre responsive).
+  \item \texttt{grid-template-rows: 100px 300px auto auto;} découpe l'app :
+    \begin{enumerate}
+      \item ligne du titre,
+      \item ligne du bloc principal (logo + infos),
+      \item prévisions horaires,
+      \item prévisions journalières.
+    \end{enumerate}
+  \item \texttt{position:relative} permet de placer l'overlay en \texttt{absolute} par-dessus.
+\end{itemize}
+
+\subsection{Titre \texttt{h1}}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture13.png}
+\end{figure}
+Le titre :
+\begin{itemize}
+  \item occupe toute la largeur de la grille,
+  \item est centré,
+  \item a une bordure basse pour séparer visuellement le header du reste.
+\end{itemize}
+
+\subsection{Bloc logo + info (flex)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture14.png}
+\end{figure}
+Ce code a pour but d'aligner l'icône et le texte :
+\begin{itemize}
+  \item \texttt{display:flex} aligne en ligne.
+  \item \texttt{align-items:center} centre verticalement.
+  \item \texttt{gap:30px} crée un espace constant.
+\end{itemize}
+
+\paragraph{Remarque technique importante}
+Dans la capture, le sélecteur apparaît comme \texttt{bloc-logo-info} sans point (\texttt{.}). Pour cibler une classe, il faut écrire \texttt{.bloc-logo-info}. Sans le point, CSS cible un élément HTML nommé \texttt{<bloc-logo-info>}, qui n'existe pas, donc le style ne s'applique pas. 
+Le rapport suppose que l'intention est bien \texttt{.bloc-logo-info}.
+
+\subsection{Taille du logo et disposition des textes}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture15.png}
+\end{figure}
+\begin{itemize}
+  \item Logo : \texttt{width:200px} pour une icône dominante.
+  \item \texttt{.bloc-info} est une colonne (\texttt{flex-direction:column}).
+\end{itemize}
+
+\subsection{Typographie des textes météo}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture16.png}
+\end{figure}
+Les tailles de police sont volontairement grandes pour la lisibilité :
+\begin{itemize}
+  \item Description : 40px,
+  \item Température : 60px,
+  \item Localisation : 40px.
+\end{itemize}
+\texttt{text-transform:capitalize} améliore l'apparence des descriptions renvoyées par l'API.
+
+\subsection{Grille des prévisions horaires}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture17.png}
+\end{figure}
+\begin{itemize}
+  \item 7 colonnes égales : \texttt{repeat(7, 1fr)}.
+  \item Chaque bloc a des bordures (haut + droite) pour séparer visuellement les cellules.
+\end{itemize}
+
+\subsection{Dernière cellule sans bordure droite}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture18.png}
+\end{figure}
+\texttt{.bloc-h:last-child} supprime la bordure droite du dernier élément, pour éviter une bordure ``en trop'' sur le bord du tableau.
+
+\subsection{Grille des prévisions journalières}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture19.png}
+\end{figure}
+Même logique que l'horaire :
+\begin{itemize}
+  \item 7 colonnes,
+  \item bordures pour séparer les jours,
+  \item \texttt{margin-top:10px} pour créer un espace entre les deux grilles.
+\end{itemize}
+
+\subsection{Overlay de chargement (superposition)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture20.png}
+\end{figure}
+
+Ce bloc définit l'écran de chargement :
+\begin{itemize}
+  \item \texttt{position:absolute; top:0; left:0;} pour couvrir le conteneur.
+  \item \texttt{width:100\%; height:100\%;} pour masquer toute l'interface.
+  \item \texttt{z-index:1000} pour rester au-dessus.
+  \item \texttt{transition: opacity 1s} prépare une disparition progressive.
+\end{itemize}
+
+\subsection{Animation du loader + classe de disparition}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture21.png}
+\end{figure}
+\begin{itemize}
+  \item L'image \texttt{.char} est animée avec une rotation.
+  \item La classe \texttt{.disparition} met \texttt{opacity:0} et désactive les interactions, ce qui retire l'overlay.
+\end{itemize}
+
+\paragraph{Remarque technique importante sur l'animation}
+L'animation utilise :
+\begin{quote}
+\texttt{transform: translate(-50\%, -50\%) rotate(...);}
+\end{quote}
+Or, dans le CSS fourni, l'image n'est pas positionnée avec \texttt{position:absolute} ni \texttt{top/left:50\%}. Donc le \texttt{translate(-50\%,-50\%)} peut être inadapté et déplacer visuellement l'image. Une version plus simple serait seulement \texttt{rotate(...)} si l'élément est déjà centré via flex (ce qui est le cas dans \texttt{.overplay}).
+
+\newpage
+
+\section{Analyse JavaScript (logique applicative)}
+
+\subsection{Déclaration des constantes et sélection DOM}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture22.png}
+\end{figure}
+Ce bloc prépare tout ce qui est nécessaire :
+\begin{itemize}
+  \item \texttt{joursSemaine} : tableau pour afficher Lundi $\rightarrow$ Dimanche.
+  \item \texttt{document.querySelector(...)} et \texttt{querySelectorAll(...)} :
+    \begin{itemize}
+      \item récupèrent les éléments HTML à mettre à jour,
+      \item évitent de recréer des sélecteurs à chaque opération (meilleures performances et code plus clair).
+    \end{itemize}
+  \item \texttt{CLEFAPI} : clé d'API OpenWeatherMap (identifie votre compte et votre quota).
+\end{itemize}
+
+\paragraph{Pourquoi une clé API ?}
+OpenWeatherMap contrôle l'accès à ses services : la clé permet l'authentification, le suivi du quota et la limitation d'usage.
+
+\subsection{Géolocalisation : autorisation et gestion d'erreur}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture23.png}
+\end{figure}
+Ce bloc est le point d'entrée logique :
+\begin{itemize}
+  \item \texttt{if (navigator.geolocation)} vérifie si le navigateur supporte la géolocalisation.
+  \item \texttt{getCurrentPosition(success, error)} :
+    \begin{itemize}
+      \item \textbf{Succès} : récupère \texttt{latitude} et \texttt{longitude} puis appelle :
+        \begin{itemize}
+          \item \texttt{getMeteoActuelle(lat, lon)}
+          \item \texttt{getPrevisions(lat, lon)} (fonction attendue pour les prévisions)
+        \end{itemize}
+      \item \textbf{Erreur} : cas ``refusé'' (ou autre) $\rightarrow$ message + disparition de l'overlay.
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Lien avec la capture \{capture2.png\}}
+La capture 2 correspond au chemin \textbf{erreur} : l'utilisateur refuse la permission, donc l'API ne peut pas être appelée correctement et l'overlay est retiré pour ne pas bloquer l'écran.
+
+\subsection{Météo actuelle : appel API \texttt{/weather}}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture24.png}
+\end{figure}
+La fonction \texttt{getMeteoActuelle(lat, lon)} :
+\begin{itemize}
+  \item utilise \texttt{fetch} pour appeler l'endpoint :
+  \begin{quote}
+  \url{https://api.openweathermap.org/data/2.5/weather}
+  \end{quote}
+  avec paramètres :
+  \begin{itemize}
+    \item \texttt{lat}, \texttt{lon} : coordonnées GPS,
+    \item \texttt{units=metric} : degrés Celsius,
+    \item \texttt{lang=fr} : descriptions en français,
+    \item \texttt{appid} : clé API.
+  \end{itemize}
+  \item Après conversion JSON, met à jour :
+    \begin{itemize}
+      \item \texttt{temps.innerText} avec \texttt{data.weather[0].description},
+      \item \texttt{temperature.innerText} avec la température arrondie,
+      \item \texttt{localisation.innerText} avec \texttt{data.name}.
+    \end{itemize}
+  \item Choix de l'icône :
+    \begin{itemize}
+      \item récupération de \texttt{data.weather[0].icon},
+      \item selon l'heure locale (6h--21h) : dossier \texttt{res/jour/} sinon \texttt{res/nuit/}.
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Remarques techniques (exactitude du code)}
+Dans la capture, certains éléments semblent manquer de guillemets/backticks (ex. URL dans \texttt{fetch(...)} et templates \texttt{\${...}}). Pour fonctionner en JavaScript, l'URL doit être une chaîne, par exemple :
+\begin{quote}
+\texttt{fetch(`https://...lat=\${lat}...`)}
+\end{quote}
+L'intention est cependant claire : construire une URL dynamique à partir des coordonnées.
+
+\subsection{Prévisions horaires (points toutes les 3h)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture25.png}
+\end{figure}
+Ce bloc remplit 7 cellules horaires :
+\begin{itemize}
+  \item L'API de prévision (souvent \texttt{/forecast}) renvoie une liste \texttt{data.list} contenant des points espacés de 3 heures.
+  \item La logique \texttt{i * 3} vise à sélectionner des points plus espacés, afin d'obtenir un échantillonnage sur la journée (ou sur une plage plus large) au lieu de 7 points consécutifs.
+  \item Pour chaque point :
+    \begin{itemize}
+      \item conversion du timestamp Unix \texttt{dt} en \texttt{Date},
+      \item affichage de l'heure,
+      \item affichage de la température arrondie.
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Pourquoi ce choix ?}
+L'endpoint prévision donne un pas fixe de 3h. En choisissant certains indices, on contrôle quelles heures on veut afficher (prochaines heures, ou heures plus espacées).
+
+\subsection{Prévisions journalières : regroupement par jour}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture26.png}
+\end{figure}
+Ce bloc construit une structure \texttt{joursMap} :
+\begin{itemize}
+  \item clé : nom du jour (Lundi, Mardi, ...),
+  \item valeur : liste des températures relevées dans \texttt{data.list} pour ce jour.
+\end{itemize}
+
+Détails importants :
+\begin{itemize}
+  \item \texttt{getDay()} retourne 0 pour dimanche, 1 pour lundi, etc.
+  \item le code transforme dimanche (0) en index 6 pour correspondre à un tableau débutant par Lundi.
+\end{itemize}
+
+\paragraph{Pourquoi ce regroupement ?}
+L'API ne fournit pas directement une température ``par jour'' pour 7 jours via \texttt{/forecast}. Elle fournit des points multiples. On doit donc agréger les valeurs (moyenne, min/max) pour obtenir un indicateur journalier.
+
+\subsection{Remplissage des 7 jours et moyenne des températures}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture27.png}
+\end{figure}
+Pour chaque jour de \texttt{joursSemaine} :
+\begin{itemize}
+  \item le nom abrégé est affiché (\texttt{jour.slice(0,3)}).
+  \item si des températures existent dans \texttt{joursMap[jour]} :
+    \begin{itemize}
+      \item calcul de la moyenne,
+      \item affichage en degrés.
+    \end{itemize}
+  \item sinon : affichage de \texttt{"--"} (jour absent des données).
+\end{itemize}
+
+\paragraph{Lien direct avec le ``jour vide'' observé en capture}
+Le champ vide (ou ``--'') apparaît quand \texttt{joursMap[jour]} n'existe pas ou ne contient aucune valeur. Cela arrive lorsque la fenêtre de prévision ne couvre pas ce jour précis (API limitée) ou lorsque, selon l'heure, aucun point 3h n'entre dans ce jour dans la liste reçue.
+
+\subsection{Fin de récupération des prévisions, disparition de l'overlay et erreurs}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{capture28.png}
+\end{figure}
+Ce bloc :
+\begin{itemize}
+  \item retire l'overlay (\texttt{overplayer.classList.add("disparition")}) une fois les données traitées,
+  \item gère les erreurs réseau/API avec un \texttt{catch} :
+    \begin{itemize}
+      \item affichage console (débogage),
+      \item message utilisateur,
+      \item overlay retiré (pour ne pas bloquer).
+    \end{itemize}
+\end{itemize}
+
+\newpage
+
+\section{Explication des liens, ressources et API}
+
+\subsection{Ressources locales (dossier \texttt{res/})}
+L'application charge des SVG locaux :
+\begin{itemize}
+  \item \texttt{res/chargement/circles.svg} : animation de chargement,
+  \item \texttt{res/jour/*.svg} et \texttt{res/nuit/*.svg} : icônes météo selon période.
+\end{itemize}
+Cela permet d'avoir un affichage cohérent même si les icônes externes ne sont pas utilisées.
+
+\subsection{OpenWeatherMap : endpoints utilisés}
+Deux familles d'appels sont nécessaires :
+
+\subsubsection{Météo actuelle (\texttt{/weather})}
+Permet d'obtenir :
+\begin{itemize}
+  \item température actuelle,
+  \item description du temps,
+  \item nom de ville,
+  \item code icône.
+\end{itemize}
+
+\subsubsection{Prévisions (\texttt{/forecast} typiquement)}
+Permet d'obtenir :
+\begin{itemize}
+  \item une liste de prévisions par tranches de 3 heures,
+  \item sur une fenêtre d'environ 5 jours.
+\end{itemize}
+
+\paragraph{Conséquence pédagogique}
+Construire une vue ``7 jours'' à partir de \texttt{/forecast} oblige à :
+\begin{itemize}
+  \item accepter des jours manquants,
+  \item ou réduire l'UI à 5 jours,
+  \item ou utiliser un endpoint différent (ex. ``One Call'') quand le plan API le permet.
+\end{itemize}
+
+\newpage
+
+\section{Conclusion}
+L'application météo repose sur un enchaînement logique :
+\begin{enumerate}
+  \item Afficher un overlay de chargement,
+  \item Demander la géolocalisation,
+  \item Appeler l'API OpenWeatherMap pour la météo actuelle et les prévisions,
+  \item Mettre à jour le DOM (texte, température, icône),
+  \item Construire les prévisions horaires et agréger les données pour les jours,
+  \item Retirer l'overlay,
+  \item Gérer proprement les erreurs (refus de localisation, échec réseau, limites de données).
+\end{enumerate}
+
+Le phénomène de ``jour vide'' dans la section journalière est cohérent avec l'utilisation d'un endpoint de prévision limité (fenêtre d'environ 5 jours), alors que l'interface réserve 7 emplacements. Ce point doit être explicitement mentionné, car il indique un comportement visible dans le résultat final.
+
+\end{document}
